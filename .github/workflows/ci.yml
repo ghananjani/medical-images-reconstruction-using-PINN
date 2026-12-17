@@ -102,4 +102,4 @@ jobs:
       - name: Verify archive staging with fixtures
         run: python -m unittest discover -s tests -p test_stage_lodopab.py
       - name: Verify native geometry and benchmark exports with fixtures
-        run: pytest -p no:odl_plugins -q tests/test_lodopab.py tests/test_lodopab_progress.py tests/test_lodopab_full.py
+        run: pytest -p no:odl_plugins -q tests/test_lodopab.py tests/test_lodopab_progress.py tests/test_lodopab_full.py tests/test_lodopab_release.py
