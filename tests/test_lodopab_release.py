@@ -13,8 +13,7 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scrip
     import audit_lodopab_release as audit
 
 
-def make_archive(bad_row):
-    hdf = io.BytesIO()
+def make_archive(bad_row, hdf):
     with h5py.File(hdf, "w") as f:
         data = f.create_dataset("data", shape=(128, 2, 2), dtype="f")
         data[bad_row] = np.nan
@@ -22,7 +21,7 @@ def make_archive(bad_row):
     with zipfile.ZipFile(stream, "w") as bundle:
         # The last logical shard need not be last in physical ZIP order.
         for i in [27, *range(27)]:
-            payload = hdf.getvalue() if i == 27 else bytes(4096)
+            payload = hdf.read_bytes() if i == 27 else bytes(4096)
             bundle.writestr(f"ground_truth_validation_{i:03d}.hdf5", payload)
     return stream.getvalue()
 
@@ -30,7 +29,7 @@ def make_archive(bad_row):
 @pytest.mark.parametrize("bad_row", [65, 66])
 def test_final_shard_padding(tmp_path, monkeypatch, bad_row):
     name = "ground_truth_validation.zip"
-    raw = make_archive(bad_row)
+    raw = make_archive(bad_row, tmp_path / "original.hdf5")
     ranges = []
 
     def read_range(path, size, start, stop, release):
