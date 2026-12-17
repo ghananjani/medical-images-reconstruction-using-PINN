@@ -250,6 +250,30 @@ validation required for stronger scientific claims.
 
 ## LoDoPaB-CT native-geometry baselines
 
+### Optional input checks
+
+After installing the LoDoPaB extra, run these from the repository root.
+The first checks the three patient mappings and all four ZIP directories,
+then reads the last validation observation and reference shards. The second
+downloads and verifies all four ZIPs and scans the official rows one shard
+at a time. Choose the check you need.
+
+```bash
+PYTHONPATH=src python scripts/audit_lodopab_release.py --validation-tail
+PYTHONPATH=src python scripts/audit_lodopab_release.py --downloads data/lodopab/downloads
+```
+
+The [live validation check](https://github.com/ghananjani/medical-images-reconstruction-using-PINN/actions/runs/50089346270)
+verified ZIP member CRCs and 66 finite rows in each validation shard 027 file.
+This covers indices 3456 through 3521. It provides no reconstruction scores.
+
+Repeat the second command after an interruption to reuse completed archives and
+resume partial downloads. Checksums and row scans run again. The full audit
+requires about 10 GB for downloads and scratch space. Allow about 40 GB for
+the subsequent benchmark including temporary staging. Only use
+`release-audit.json` after a successful exit and check its `scope` field.
+Both checks are optional because the benchmark verifies ZIPs during staging.
+
 ### Full validation and test in one command
 
 Use a persistent host with Zenodo access and room for the archives and extracted
