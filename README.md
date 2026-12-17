@@ -250,6 +250,39 @@ validation required for stronger scientific claims.
 
 ## LoDoPaB-CT native-geometry baselines
 
+### Full validation and test in one command
+
+Use a persistent host with Zenodo access and room for the archives and extracted
+shards. From the repository root, keep the same revision and environment on resume.
+
+```bash
+set -e
+pip install -e ".[lodopab,lodopab-reference]"
+mkdir -p data/lodopab
+if [ ! -f data/lodopab/reference.pt ]; then
+  curl -fL --retry 3 -o data/lodopab/reference.pt.part \
+    https://media.githubusercontent.com/media/jleuschn/supp.dival/6117cabc55d223f5b62ea43d4a40225270fb6756/reference_params/lodopab/lodopab_fbpunet.pt
+  mv data/lodopab/reference.pt.part data/lodopab/reference.pt
+fi
+python -m medreconlab.lodopab_full
+```
+
+Repeat the Python command to resume. It downloads, stages and checks each split,
+starting with validation. It audits 3,522 validation slices across 60 patients
+and verifies the equal-patient PSNR winner before staging the test archives.
+The official test run uses the frozen budget and both published comparators
+on 3,553 slices from 60 patients. Both runs use ASTRA CPU.
+
+Inspect `outputs/lodopab_validation_full/selection.json` and
+`validation_sensitivity.csv`. The test directory `outputs/lodopab_test_full/`
+contains `report.md`, `comparison.png`, and both paired comparison CSVs.
+Keep both manifests, the selection and CSVs together for reproducibility.
+Run `python -m medreconlab.lodopab_full --report-only` to recheck existing
+exports with the patient mappings and regenerate the report offline.
+A failed command invalidates any prior report for that attempt. Investigate
+the first error before resuming. Never change the winning budget based on test results.
+
+
 The [pilot evidence](docs/lodopab_pilot_evidence.md) records the measured
 validation and test subsets, comparator settings, and confidence intervals.
 
