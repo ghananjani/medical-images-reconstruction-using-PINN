@@ -1,4 +1,5 @@
 """Verify official ZIPs one at a time, without retaining images or patient IDs."""
+import argparse
 import hashlib
 import json
 import shutil
@@ -9,7 +10,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from download_lodopab import SIZES, download_file
+from download_lodopab import RELEASE, SIZES, _download_range, download_file
 from stage_lodopab import CHECKSUMS, archive_members
 
 from medreconlab.lodopab import (
@@ -56,8 +57,32 @@ def scan(path, split, kind):
     return {"shards": len(members), "finite_rows": total}
 
 
+def directory(root, name):
+    """Read only the final 64 KiB. This cannot verify archive checksums or pixels."""
+    path = root / name
+    size = SIZES[name]
+    offset = size - 65536
+    with path.open("xb") as stream:
+        stream.truncate(offset)  # sparse prefix preserves absolute ZIP offsets
+    _download_range(path, size, offset, size, RELEASE)
+    with zipfile.ZipFile(path) as bundle:
+        if bundle.start_dir < offset:
+            raise ValueError(f"ZIP directory exceeds the requested tail for {name}")
+        members = archive_members(bundle, path.stem)
+        result = {"shards": len(members), "archive_bytes": size,
+                  "unpacked_bytes": sum(entry.file_size for entry in members.values())}
+    path.unlink()
+    print(name, result, flush=True)
+    return result
+
+
 def main():
-    report = {"doi": DATASET_DOI, "release_md5": CHECKSUMS, "archives": {}}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directories-only", action="store_true")
+    quick = parser.parse_args().directories_only
+    report = {"doi": DATASET_DOI, "scope": "directories" if quick else "full",
+              "release_md5": {k: v for k, v in CHECKSUMS.items()
+                              if not quick or k.endswith(".csv")}, "archives": {}}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for name in CHECKSUMS:
@@ -67,7 +92,11 @@ def main():
         report["patients"] = {split: len(set(values)) for split, values in ids.items()}
         for split in ("validation", "test"):
             for kind in ("ground_truth", "observation"):
-                path = fetch(root, f"{kind}_{split}.zip")
+                name = f"{kind}_{split}.zip"
+                if quick:
+                    report["archives"][name] = directory(root, name)
+                    continue
+                path = fetch(root, name)
                 report["archives"][path.name] = scan(path, split, kind)
                 path.unlink()
     print(json.dumps(report, indent=2))
