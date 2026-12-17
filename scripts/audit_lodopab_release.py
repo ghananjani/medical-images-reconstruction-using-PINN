@@ -1,4 +1,4 @@
-"""Verify official ZIPs one at a time, without retaining images or patient IDs."""
+"""Verify LoDoPaB archives. Optional persistent downloads support full-scan resume."""
 import argparse
 import hashlib
 import json
@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
+from contextlib import nullcontext
 
 import h5py
 import numpy as np
@@ -30,14 +31,19 @@ def fetch(root, name):
     return path
 
 
-def scan(path, split, kind):
+def scan(path, split, kind, *, last_only=False):
     shape = IMAGE_SHAPE if kind == "ground_truth" else OBSERVATION_SHAPE
     total = 0
-    with zipfile.ZipFile(path) as bundle:
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(path) as bundle:
         members = archive_members(bundle, path.stem)
-        for name in sorted(members):
+        names = sorted(members)
+        if last_only:
+            names = names[-1:]
+            total = (len(members) - 1) * ROWS_PER_SHARD
+        start = total
+        for name in names:
             count = min(ROWS_PER_SHARD, SPLIT_SIZES[split] - total)
-            shard = path.parent / name
+            shard = Path(tmp) / name
             with bundle.open(members[name]) as source, shard.open("xb") as target:
                 shutil.copyfileobj(source, target)
             with h5py.File(shard, "r") as handle:
@@ -53,11 +59,11 @@ def scan(path, split, kind):
             total += count
     if total != SPLIT_SIZES[split]:
         raise ValueError(f"Incomplete {path.name}")
-    print(f"{path.name}: {len(members)} shards and {total} finite rows", flush=True)
-    return {"shards": len(members), "finite_rows": total}
+    print(f"{path.name}: {len(names)} shards and {total - start} finite rows", flush=True)
+    return {"shards": len(names), "finite_rows": total - start}
 
 
-def directory(root, name):
+def directory(root, name, *, validation_tail=False):
     """Read only the final 64 KiB. This cannot verify archive checksums or pixels."""
     path = root / name
     size = SIZES[name]
@@ -71,6 +77,28 @@ def directory(root, name):
         members = archive_members(bundle, path.stem)
         result = {"shards": len(members), "archive_bytes": size,
                   "unpacked_bytes": sum(entry.file_size for entry in members.values())}
+        if validation_tail:
+            target = members[sorted(members)[-1]]
+            begin = target.header_offset
+            end = min([i.header_offset for i in bundle.infolist() if i.header_offset > begin]
+                      + [bundle.start_dir])
+    if validation_tail:
+        # Fill just this member's local header and payload, retaining the central directory.
+        part = root / "range" / name
+        part.parent.mkdir(exist_ok=True)
+        with path.open("r+b") as output:
+            output.seek(begin)
+            for pos in range(begin, end, 8 * 1024 * 1024):
+                stop = min(pos + 8 * 1024 * 1024, end)
+                _download_range(part, size, pos, stop, RELEASE)
+                with part.open("rb") as source:
+                    shutil.copyfileobj(source, output)
+                part.unlink()
+                print(f"{name}: {stop - begin}/{end - begin} member bytes", flush=True)
+        result["last_member"] = target.filename
+        result["crc32"] = f"{target.CRC:08x}"
+        result["checked"] = scan(path, "validation", name.removesuffix("_validation.zip"),
+                                 last_only=True)
     path.unlink()
     print(name, result, flush=True)
     return result
@@ -78,13 +106,20 @@ def directory(root, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--directories-only", action="store_true")
-    quick = parser.parse_args().directories_only
-    report = {"doi": DATASET_DOI, "scope": "directories" if quick else "full",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--directories-only", action="store_true")
+    mode.add_argument("--validation-tail", action="store_true")
+    mode.add_argument("--downloads", type=Path, help="Retain full ZIPs and resume partial files")
+    args = parser.parse_args()
+    quick = args.directories_only or args.validation_tail
+    scope = "validation_tail" if args.validation_tail else "directories" if quick else "full"
+    report = {"doi": DATASET_DOI, "scope": scope,
               "release_md5": {k: v for k, v in CHECKSUMS.items()
                               if not quick or k.endswith(".csv")}, "archives": {}}
-    with tempfile.TemporaryDirectory() as tmp:
+    storage = nullcontext(args.downloads) if args.downloads else tempfile.TemporaryDirectory()
+    with storage as tmp:
         root = Path(tmp)
+        root.mkdir(parents=True, exist_ok=True)
         for name in CHECKSUMS:
             if name.endswith(".csv"):
                 fetch(root, name)
@@ -94,11 +129,14 @@ def main():
             for kind in ("ground_truth", "observation"):
                 name = f"{kind}_{split}.zip"
                 if quick:
-                    report["archives"][name] = directory(root, name)
+                    report["archives"][name] = directory(
+                        root, name, validation_tail=args.validation_tail and split == "validation"
+                    )
                     continue
                 path = fetch(root, name)
                 report["archives"][path.name] = scan(path, split, kind)
-                path.unlink()
+                if not args.downloads:
+                    path.unlink()
     print(json.dumps(report, indent=2))
     Path("release-audit.json").write_text(json.dumps(report, indent=2) + "\n")
 
