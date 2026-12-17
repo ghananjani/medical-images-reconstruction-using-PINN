@@ -1,0 +1,36 @@
+name: LoDoPaB full archive integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/medical-image-reconstruction]
+    paths: [.github/workflows/lodopab-archives.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        archive: [ground_truth_validation.zip, observation_validation.zip, ground_truth_test.zip, observation_test.zip]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install numpy pandas h5py scikit-image
+      - name: Verify official release MD5 and read all HDF5 rows
+        env:
+          PYTHONPATH: src
+          ARCHIVE: ${{ matrix.archive }}
+        run: python -u scripts/audit_lodopab_release.py --archive "$ARCHIVE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit-${{ matrix.archive }}
+          path: release-audit.json
+          if-no-files-found: error
