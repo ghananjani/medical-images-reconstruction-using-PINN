@@ -110,12 +110,15 @@ def main():
     mode.add_argument("--directories-only", action="store_true")
     mode.add_argument("--validation-tail", action="store_true")
     mode.add_argument("--downloads", type=Path, help="Retain full ZIPs and resume partial files")
+    mode.add_argument("--archive", choices=sorted(k for k in CHECKSUMS if k.endswith(".zip")))
     args = parser.parse_args()
     quick = args.directories_only or args.validation_tail
     scope = "validation_tail" if args.validation_tail else "directories" if quick else "full"
+    if args.archive:
+        scope = "single_archive"
     report = {"doi": DATASET_DOI, "scope": scope,
               "release_md5": {k: v for k, v in CHECKSUMS.items()
-                              if not quick or k.endswith(".csv")}, "archives": {}}
+                              if k.endswith(".csv") or (not quick and args.archive in (None, k))}, "archives": {}}
     storage = nullcontext(args.downloads) if args.downloads else tempfile.TemporaryDirectory()
     with storage as tmp:
         root = Path(tmp)
@@ -128,6 +131,8 @@ def main():
         for split in ("validation", "test"):
             for kind in ("ground_truth", "observation"):
                 name = f"{kind}_{split}.zip"
+                if args.archive and name != args.archive:
+                    continue
                 if quick:
                     report["archives"][name] = directory(
                         root, name, validation_tail=args.validation_tail and split == "validation"
