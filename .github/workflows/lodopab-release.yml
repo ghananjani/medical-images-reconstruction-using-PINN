@@ -11,7 +11,7 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,8 +20,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install numpy pandas h5py scikit-image
-      - name: Verify mapping checksums and official ZIP directories
-        run: PYTHONPATH=src python -u scripts/audit_lodopab_release.py --directories-only
+      - name: Verify mapping checksums and scan the final validation pair
+        run: PYTHONPATH=src python -u scripts/audit_lodopab_release.py --validation-tail
       - uses: actions/upload-artifact@v4
         with:
           name: lodopab-release-audit
